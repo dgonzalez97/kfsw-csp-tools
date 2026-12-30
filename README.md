@@ -38,12 +38,25 @@ serial link at a time.
 
 `logs` reads the last 1–32 K-FSW messages (`--count`, default 32), filtered by
 `--min-level` (0 debug through 3 error). The node needs K-FSW log history and
-its CSP server, on port 13 unless overridden with `logs --port`. Each JSONL
+its CSP log server with wire version 2, on port 16 unless overridden with
+`logs --port`. Older nodes speak version 1 and do not answer. Each JSONL
 capture contains start/log/end records. Check the final `complete` field:
-packet loss, a busy writer overwriting requested history, or a timeout fails
-the command and leaves partial output. `text_hex` retains the exact bytes;
-`text` decodes UTF-8 with replacement. History is RAM-only and reads do not
-consume it. The global `--timeout-ms` bounds the entire transfer.
+packet loss, history that changed during the read, a node without free buffers
+or without that log, or a timeout fails the command and leaves partial output;
+`status_name` says which. `text_hex` retains the exact bytes; `text` decodes
+UTF-8 with replacement. Reads do not consume the history. The global
+`--timeout-ms` bounds the entire transfer.
+
+A node whose `log_remote_format` parameter is 1 sends packages instead of
+text. Their format strings are only in the node's image, so these records have
+`"decoded":false`, no text, the raw bytes in `package_hex`, and the CRC32 of
+the text in `text_crc32`. K-FSW's decoder turns them into text with the ELF
+of the exact image:
+
+```bash
+jq -r 'select(.package_hex) | "\(.sequence) pkg=00000000:\(.package_hex) crc32=\(.text_crc32)"' \
+    logs.jsonl | k-fsw/tools/ground/log-decode.py --elf zephyr.elf
+```
 
 `discover` pings an explicit list or `--range first:last`, then requests CMP
 identity. Lists/ranges are limited to 64 unicast addresses and must exclude

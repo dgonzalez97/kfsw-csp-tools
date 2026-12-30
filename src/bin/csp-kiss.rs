@@ -35,7 +35,7 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Retrieve recent K-FSW text logs as JSON lines.
+    /// Retrieve recent K-FSW log messages as JSON lines.
     Logs(history::Args),
     /// Query a bounded list of CSP nodes and save their identities as JSON lines.
     Discover(discover::Args),
