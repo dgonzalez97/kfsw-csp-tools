@@ -75,8 +75,8 @@ Dump sends nothing, records the node's outgoing traffic, and fails on an empty
 capture. Trigger traffic through the node's console or configure HK beacons.
 It writes a new PCAP with LINKTYPE_USER0 (147): each record contains the exact
 CSP 2 header and payload, including any CSP checksum. KISS framing and the
-outer checksum are removed after validation. The CSP 1/ZMQ dissector below
-is not a decoder for these captures.
+outer checksum are removed after validation. Install the CSP2 Lua plugin below
+to decode these captures.
 
 `cargo test --locked` checks framing, CRCs, address bounds and CMP validation.
 K-FSW's `tests/diagnostics-smoke.py` additionally exercises real native_sim PTYs.
@@ -132,6 +132,9 @@ branch: `tests/ground/test_csp_iperf.py`, `tests/csp-iperf-smoke.py`, and
 
 ## Wireshark dissector
 
+`csp2.lua` decodes raw CSP2 USER0 captures; `csp-zmq.lua` retains the original
+CSP1/ZMQ decoder. USER0 is explicitly assigned to CSP2, with no version guessing.
+
 This repository also contains a Wireshark Lua dissector that can parse CSP and
 RDP packets (in this context, RDP is the [reliable datagram
 protocol](https://github.com/libcsp/libcsp/blob/develop/src/csp_rdp.c) used in
@@ -143,6 +146,55 @@ just install-wireshark
 ```
 
 Running this requires [just](github.com/casey/just).
+The recipe creates the personal plugin directory and links both plugins from
+this checkout. Restart Wireshark after installation.
+
+Open an offline capture, or load the plugin explicitly without installation:
+
+```bash
+wireshark -r traffic.pcap
+wireshark -X lua_script:wireshark-dissector/csp2.lua -r traffic.pcap
+tshark -X lua_script:wireshark-dissector/csp2.lua -r traffic.pcap \
+  -Y 'csp2.destination == 16383' -T fields \
+  -e csp2.source -e csp2.destination -e csp2.destination_port -e csp2.payload
+```
+
+For live display, stream a fresh capture directly to Wireshark:
+
+```bash
+target/release/csp-kiss --device /dev/pts/7 dump --seconds 3600 --pcap-file - | \
+  wireshark -X lua_script:wireshark-dissector/csp2.lua -k -i -
+```
+
+`-` writes only binary PCAP to stdout. Diagnostics and the final packet count
+go to stderr. The header and packet bytes are flushed immediately. A broken
+pipe stops capture successfully when the next write observes it; with no
+traffic, capture ends at `--seconds`. Ordinary filenames still require a new
+file and are never overwritten. An empty capture fails, including stream mode.
+Wireshark can save the live capture through its normal capture-file controls.
+
+Capture is passive and limited to traffic visible on the selected KISS
+endpoint, typically the node's outgoing packets. It is not a whole-network
+sniffer. Trigger traffic through a separate node console or configured beacons;
+`csp-kiss` and another serial owner cannot share this endpoint.
+
+Source, Destination, Protocol and Info columns show the CSP2 addresses, ports,
+priority, flags and payload length. Fields can be added as custom columns.
+Filters include `csp2.priority`, `csp2.source`, `csp2.destination`,
+`csp2.source_port`, `csp2.destination_port`, `csp2.flags`, `csp2.reserved`,
+`csp2.hmac`, `csp2.xtea`, `csp2.rdp`, `csp2.crc`, `csp2.payload`,
+`csp2.checksum`, `csp2.rdp.flags`, `csp2.rdp.seq`, `csp2.rdp.ack` and
+`csp2.malformed`. CRC32C is displayed without verification. The five-byte RDP
+trailer and optional four-byte CRC32C are bounded before parsing; RDP session
+analysis and HMAC/XTEA decoding are not implemented. Truncated packets receive
+an expert error rather than guessed trailer fields.
+
+Offline regression (no serial source required):
+
+```bash
+python3 tests/csp2-dissector.py /path/to/tshark
+cargo test --locked --offline
+```
 
 There are also some recommended Wireshark coloring rules in
 [wireshark-dissector/coloring-rules](./wireshark-dissector/coloring-rules). These

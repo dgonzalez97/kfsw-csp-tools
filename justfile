@@ -4,4 +4,6 @@ default:
 
 # install Wireshark dissector
 install-wireshark:
-    ln -sf $(pwd)/wireshark-dissector/csp-zmq.lua $HOME/.local/lib/wireshark/plugins/csp-zmq.lua
+    mkdir -p "$HOME/.local/lib/wireshark/plugins"
+    ln -sf "$(pwd)/wireshark-dissector/csp-zmq.lua" "$HOME/.local/lib/wireshark/plugins/csp-zmq.lua"
+    ln -sf "$(pwd)/wireshark-dissector/csp2.lua" "$HOME/.local/lib/wireshark/plugins/csp2.lua"
