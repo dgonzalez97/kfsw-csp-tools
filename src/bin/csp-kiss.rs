@@ -1,10 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use csp_tools::kiss::{Decoder, Packet};
-use pcap_file::{
-    DataLink,
-    pcap::{PcapHeader, PcapPacket, PcapWriter},
-};
 use serialport::SerialPort;
 use std::{
     fs::OpenOptions,
@@ -13,6 +9,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "csp-kiss/capture.rs"]
+mod capture;
 #[path = "csp-kiss/discover.rs"]
 mod discover;
 #[path = "csp-kiss/history.rs"]
@@ -58,6 +56,7 @@ enum Command {
     },
     /// Passively capture CSP 2 packets to a new PCAP (LINKTYPE_USER0).
     Dump {
+        /// New capture file, or - for a live PCAP stream on stdout.
         #[arg(long)]
         pcap_file: PathBuf,
         #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..=86400))]
@@ -226,30 +225,40 @@ fn main() -> Result<()> {
             print_ifstat(reply.payload(), &interface)?;
         }
         Command::Dump { pcap_file, seconds } => {
-            let file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(pcap_file)?;
-            let mut writer = PcapWriter::with_header(
-                file,
-                PcapHeader {
-                    datalink: DataLink::USER0,
-                    ..Default::default()
-                },
-            )?;
+            let stream = pcap_file.as_os_str() == "-";
+            let mut output: Box<dyn io::Write> = if stream {
+                Box::new(io::stdout().lock())
+            } else {
+                Box::new(
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(pcap_file)?,
+                )
+            };
             let deadline = Instant::now() + Duration::from_secs(u64::from(seconds));
-            let mut count = 0;
-            while let Some(packet) = receive(&mut *port, &mut decoder, deadline)? {
-                let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?;
-                writer.write_packet(&PcapPacket::new(
-                    timestamp,
-                    packet.bytes().len() as u32,
-                    packet.bytes(),
-                ))?;
-                count += 1;
+            let result = capture::run(&mut output, || receive(&mut *port, &mut decoder, deadline));
+            match result {
+                Err(error)
+                    if stream
+                        && error.chain().any(|cause| {
+                            cause
+                                .downcast_ref::<io::Error>()
+                                .is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe)
+                        }) =>
+                {
+                    return Ok(());
+                }
+                result => {
+                    let count = result?;
+                    ensure!(count != 0, "no packets captured");
+                    if stream {
+                        eprintln!("CAPTURE RESULT: PASS packets={count}");
+                    } else {
+                        println!("CAPTURE RESULT: PASS packets={count}");
+                    }
+                }
             }
-            ensure!(count != 0, "no packets captured");
-            println!("CAPTURE RESULT: PASS packets={count}");
         }
     }
     Ok(())
